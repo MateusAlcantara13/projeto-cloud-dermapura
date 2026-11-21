@@ -1,0 +1,69 @@
+name: CI/CD - DermaPura na AWS EC2
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  ci:
+    name: CI - Build e teste da imagem Docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o codigo do repositorio
+        uses: actions/checkout@v4
+
+      - name: Verificar arquivos do projeto
+        run: |
+          test -f index.html
+          test -f Dockerfile
+          grep -q "DermaPura" index.html
+          grep -q "__INSTANCE_LABEL__" index.html
+          echo "Arquivos OK"
+
+      - name: Build da imagem Docker
+        run: docker build -t dermapura:${{ github.sha }} .
+
+      - name: Subir container de teste
+        run: docker run -d --name teste -p 8080:80 -e INSTANCE_LABEL="ci-teste-${{ github.run_number }}" dermapura:${{ github.sha }}
+
+      - name: Testar a pagina no container
+        run: |
+          sleep 3
+          curl -fs http://localhost:8080 | grep -q "DermaPura"
+          curl -fs http://localhost:8080 | grep -q "ci-teste-${{ github.run_number }}"
+          echo "Pagina respondendo com o rotulo correto"
+
+  cd:
+    name: CD - Deploy na instancia EC2
+    needs: ci
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Definir versao do deploy
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
+
+      - name: Deploy via SSH na EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            REPO=https://github.com/${{ github.repository }}.git
+            if [ ! -d app ]; then git clone $REPO app; fi
+            cd app
+            git fetch origin main
+            git reset --hard origin/main
+            TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+            IID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+            docker build -t dermapura:latest .
+            docker rm -f dermapura || true
+            docker run -d --name dermapura --restart always -p 80:80 \
+              -e INSTANCE_LABEL="$IID - build ${{ github.run_number }} (${{ env.SHORT_SHA }})" \
+              dermapura:latest
+            sleep 3
+            curl -fs http://localhost | grep -q "DermaPura"
+            docker ps --filter name=dermapura
+            echo "Deploy concluido: build ${{ github.run_number }} (${{ env.SHORT_SHA }})"
