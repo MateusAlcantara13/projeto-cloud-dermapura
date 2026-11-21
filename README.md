@@ -5,6 +5,8 @@ One-page da **DermaPura Cosméticos** publicada na **AWS EC2**, empacotada com *
 **Dupla:** Mateus de Alcantara Silva · Natália Bastazini Durães dos Santos
 **Curso:** Análise e Desenvolvimento de Sistemas – Centro Universitário SENAI-SP
 
+🌐 **Site no ar:** http://13.223.151.207 (EC2 `dermapura-web` com IP elástico)
+
 ## Arquitetura
 
 ```
